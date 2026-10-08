@@ -8,8 +8,8 @@ from starlette.testclient import TestClient
 
 from admin_web import auth, settings
 
-from tests.conftest import (WEB_SESSION_COOKIE, WEB_SESSION_SECRET, be_operator,
-                            csrf_of, read_session)
+from tests.conftest import (WEB_SESSION_COOKIE, WEB_SESSION_SECRET, api_client,
+                            api_guild, be_operator, csrf_of, read_session)
 
 ACCOUNT = {"id": "42", "username": "manager", "global_name": "Manager"}
 
@@ -158,6 +158,35 @@ class TestGates:
         assert client.get("/ops").status_code == 200
         assert client.get("/g/999").status_code == 200
         assert client.get("/ops/default").status_code == 200
+
+
+class TestTheInviteLink:
+    """Offering the bot to a server it is not in yet."""
+
+    def test_the_home_page_offers_the_invite_of_a_server_the_bot_is_not_in(
+            self, client, login, reads):
+        login(client, guilds={7: "Server Seven"})
+        reads.client = api_client()
+        page = client.get("/").text
+        assert "Invite the bot" in page
+        assert "guild_id=7" in page
+        assert "disable_guild_select=true" in page
+
+    def test_the_home_page_offers_no_invite_where_the_bot_already_is(
+            self, client, login, reads):
+        login(client, guilds={7: "Server Seven"})
+        reads.client = api_client(api_guild(7, "Server Seven"))
+        assert "Invite the bot" not in client.get("/").text
+
+    def test_the_invite_link_asks_for_the_bots_own_application(self, client,
+                                                              login, reads):
+        login(client, guilds={7: "Server Seven"})
+        reads.client = api_client()
+        page = client.get("/").text
+        assert "client_id=test-client" in page
+        assert "scope=bot+applications.commands" in page
+        assert f"permissions={auth.BOT_PERMISSIONS.value}" in page
+
 
 class TestLifespan:
     """What the app opens for the life of the web process."""

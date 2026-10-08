@@ -65,7 +65,7 @@ async def default_page(request):
     """The [DEFAULT] configuration every unconfigured server inherits."""
     return pages.render(request, "guild.html", active="ops_default",
                         guild_id=DEFAULT_GUILD_ID, guild_name="[DEFAULT]",
-                        is_default=True,
+                        is_default=True, invite_url="",
                         game_base=str(request.url_for("ops_default")),
                         **await overview.guild_config(
                             request.app.state.discord, DEFAULT_GUILD_ID))

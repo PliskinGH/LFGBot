@@ -181,6 +181,24 @@ class TestGuildPage:
         assert sorted(change.action for change in changes) == [
             "game.reset", "rollset.reset"]
 
+    async def test_the_guild_page_offers_the_invite_while_the_bot_is_not_there(
+            self, db, client, login, games_config, game_parameters_config):
+        await db_config.seed_db_from_config(games_config, game_parameters_config)
+        # Discord cannot be read, so the bot is not known to be here: the page
+        # offers to add it, which is what makes editing this server useful.
+        login(client, guilds={GAMES_GUILD_ID: "Server A"})
+        page = client.get(f"/g/{GAMES_GUILD_ID}").text
+        assert "Invite the bot" in page
+        assert "guild_id=90401" in page
+
+    async def test_the_guild_page_offers_no_invite_where_the_bot_already_is(
+            self, db, client, login, reads, games_config,
+            game_parameters_config):
+        await db_config.seed_db_from_config(games_config, game_parameters_config)
+        login(client, guilds={GAMES_GUILD_ID: "Server A"})
+        reads.client = api_client(api_guild(GAMES_GUILD_ID, "Server A"))
+        assert "Invite the bot" not in client.get(f"/g/{GAMES_GUILD_ID}").text
+
 
 class TestDefaultPage:
     """The operator's view of the ``[DEFAULT]`` configuration."""
@@ -195,4 +213,11 @@ class TestDefaultPage:
         assert response.status_code == 200
         assert "[DEFAULT]" in response.text
         assert "game_a" in response.text
+
+    async def test_the_default_page_offers_no_invite(self, db, client, login,
+                                                     monkeypatch):
+        # [DEFAULT] is a configuration, not a server the bot can be added to.
+        be_operator(monkeypatch)
+        login(client)
+        assert "Invite the bot" not in client.get("/ops/default").text
 

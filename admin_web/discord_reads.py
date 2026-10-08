@@ -87,6 +87,13 @@ class DiscordReads:
                   async for guild in self.client.fetch_guilds(limit=None)]
         return self._remember("guilds", guilds, GUILDS_TIMEOUT)
 
+    async def guild_ids(self) -> set[int]:
+        """The servers the bot is in; empty when Discord cannot be read."""
+        try:
+            return {guild["id"] for guild in await self.guilds()}
+        except UNREACHABLE:
+            return set()
+
     async def name_of(self, guild_id: int) -> str | None:
         """The name Discord knows for a server, or None when it cannot be read."""
         try:

@@ -72,11 +72,17 @@ async def logout(request):
 @auth.require_login
 async def home(request):
     """The landing page: the servers the logged in account may edit."""
-    guilds = sorted(auth.session_guilds(request).items(),
-                    key=lambda item: item[1].lower())
-    return pages.render(request, "home.html", active="home",
-                        guilds=[{"id": int(guild_id), "name": name}
-                                for guild_id, name in guilds])
+    reads = request.app.state.discord
+    # A server the bot is not in yet can only be edited once it is invited.
+    bot_guilds = await reads.guild_ids()
+    rows = []
+    for guild_id, name in sorted(auth.session_guilds(request).items(),
+                                 key=lambda item: item[1].lower()):
+        guild_id = int(guild_id)
+        rows.append({"id": guild_id, "name": name,
+                     "invite_url": (auth.invite_url(guild_id)
+                                    if guild_id not in bot_guilds else "")})
+    return pages.render(request, "home.html", active="home", guilds=rows)
 
 
 @auth.require_guild
@@ -89,8 +95,11 @@ async def guild_page(request):
     name = (auth.session_guild_name(request, guild_id)
             or await reads.name_of(guild_id)
             or str(guild_id))
+    invite = (auth.invite_url(guild_id)
+              if guild_id not in await reads.guild_ids() else "")
     return pages.render(request, "guild.html", active="guild",
                         guild_id=guild_id, guild_name=name, is_default=False,
+                        invite_url=invite,
                         game_base=str(request.url_for("guild",
                                                       guild_id=guild_id)),
                         **await overview.guild_config(reads, guild_id))

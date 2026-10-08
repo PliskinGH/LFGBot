@@ -3,6 +3,7 @@
 import secrets
 from functools import wraps
 from typing import Any
+from types import SimpleNamespace
 
 import aiohttp
 import discord
@@ -19,6 +20,12 @@ REQUEST_TIMEOUT = 10
 # manage_guild | administrator: the two permission bits that allow editing.
 MANAGE_GUILD = 0x20
 ADMINISTRATOR = 0x8
+# Permissions asked by the bot when invited.
+INVITE_SCOPES = ("bot", "applications.commands")
+BOT_PERMISSIONS = discord.Permissions(
+    view_channel=True, send_messages=True, embed_links=True,
+    manage_threads=True, create_public_threads=True,
+    create_private_threads=True, send_messages_in_threads=True)
 # What a request of the login flow raises when it fails or cannot be trusted.
 UNREACHABLE = (aiohttp.ClientError, KeyError, ValueError, TimeoutError)
 
@@ -83,6 +90,17 @@ def authorize_url(redirect_uri: str, state: str) -> str:
     return discord.utils.oauth_url(
         settings.DISCORD_CLIENT_ID, redirect_uri=redirect_uri,
         scopes=SCOPES, state=state)
+
+
+def invite_url(guild_id: int) -> str:
+    """The URL adding the bot to a server, empty when the app is unknown."""
+    if (not settings.DISCORD_CLIENT_ID):
+        return ""
+    # oauth_url reads only .id off the guild it is handed.
+    return discord.utils.oauth_url(
+        settings.DISCORD_CLIENT_ID, permissions=BOT_PERMISSIONS,
+        guild=SimpleNamespace(id=guild_id), scopes=INVITE_SCOPES,
+        disable_guild_select=True)
 
 
 async def fetch_identity(code: str, redirect_uri: str) -> dict:

@@ -10,6 +10,10 @@ its own inherits it.
 Server <code>{{ guild_id }}</code>.
 {% endif %}
 </p>
+{% if invite_url %}
+<p class="mb-2"><a class="btn btn-sm btn-outline-primary"
+   href="{{ invite_url }}">Invite the bot</a></p>
+{% endif %}
 {% if inherited and not is_default %}
 <div class="alert alert-info">This server has no configuration of its own: it
 inherits <code>[DEFAULT]</code>.</div>
