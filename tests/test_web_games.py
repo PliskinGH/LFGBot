@@ -184,6 +184,31 @@ class TestNewGame:
         assert "#forum" in page
         assert 'name="role"' not in page  # the ping is edited on its own page
 
+    async def test_a_failed_forum_tag_read_keeps_the_other_choices(
+            self, db, client, login, reads, games_config,
+            game_parameters_config):
+        await _seed(games_config, game_parameters_config)
+        good = ApiChannel(999, "forum", discord.ChannelType.forum,
+                          [ApiTag(30, "Game")])
+        bad = ApiChannel(998, "other-forum", discord.ChannelType.forum,
+                         [ApiTag(31, "LFG")])
+        fake = api_client(
+            api_guild(GAMES_GUILD_ID, "Server A",
+                      channels=[ApiChannel(888, "lfg",
+                                           discord.ChannelType.text),
+                                good, bad],
+                      roles=[ApiRole(333, "Raid")]),
+            forums=[good, bad])
+        fake.failures["channel:998"] = discord.InvalidData("unknown type")
+        reads.client = fake
+        login(client, guilds={GAMES_GUILD_ID: "Server A"})
+        response = client.get(f"/g/{GAMES_GUILD_ID}/games/new")
+        assert response.status_code == 200
+        assert '<option value="&lt;#888&gt;"' in response.text
+        assert '<option value="Game"' in response.text
+        assert "#other-forum" in response.text
+        assert '<option value="LFG"' not in response.text
+
     async def test_without_the_csrf_token_it_is_refused(
             self, db, client, login, games_config, game_parameters_config):
         await _seed(games_config, game_parameters_config)

@@ -10,6 +10,7 @@ own login lives in ``auth``: the OAuth code grant is not part of discord.py.
 import time
 from typing import Any
 
+import aiohttp
 import discord
 from discord.http import Route
 
@@ -32,7 +33,8 @@ FORUM_CHANNEL_TYPES = (discord.ChannelType.forum,)
 ALL_CHANNEL_TYPES = TEXT_CHANNEL_TYPES + FORUM_CHANNEL_TYPES
 
 # What one of these reads raises when it fails or cannot be trusted.
-UNREACHABLE = (discord.HTTPException, KeyError, ValueError, TimeoutError)
+UNREACHABLE = (discord.DiscordException, aiohttp.ClientError, KeyError,
+               ValueError, TypeError, AttributeError, TimeoutError, OSError)
 
 
 class DiscordReads:
@@ -91,14 +93,16 @@ class DiscordReads:
         """The servers the bot is in; empty when Discord cannot be read."""
         try:
             return {guild["id"] for guild in await self.guilds()}
-        except UNREACHABLE:
+        except Exception as error:
+            self._warn("server list", error)
             return set()
 
     async def name_of(self, guild_id: int) -> str | None:
         """The name Discord knows for a server, or None when it cannot be read."""
         try:
             guilds = await self.guilds()
-        except UNREACHABLE:
+        except Exception as error:
+            self._warn("server list", error)
             return None
         return next((guild["name"] for guild in guilds
                      if guild["id"] == guild_id), None)
@@ -108,9 +112,13 @@ class DiscordReads:
             types: tuple[discord.ChannelType, ...] = TEXT_CHANNEL_TYPES,
             ) -> list[dict]:
         """The guild's channels of the given types, as picker choices."""
-        return [{"id": channel.id, "label": f"#{channel.name}"}
-                for channel in await self._channels(guild_id)
-                if channel.type in types]
+        wanted = {_channel_type_value(channel_type) for channel_type in types}
+        choices = []
+        for channel in await self._raw_channels(guild_id):
+            choice = _raw_channel_choice(channel, wanted)
+            if (choice is not None):
+                choices.append(choice)
+        return choices
 
     async def roles(self, guild_id: int) -> list[dict]:
         """The guild's mentionable roles, as picker choices.
@@ -129,9 +137,15 @@ class DiscordReads:
             return cached
         if (self.client is None):
             return []
-        channel = await self.client.fetch_channel(channel_id)
-        tags = [{"id": tag.id, "label": tag.name}
-                for tag in getattr(channel, "available_tags", [])]
+        payload = await self.client.http.request(
+            Route("GET", "/channels/{channel_id}", channel_id=channel_id))
+        raw_tags = (payload.get("available_tags") or []
+                    if isinstance(payload, dict) else [])
+        tags = []
+        for tag in raw_tags:
+            choice = _raw_tag_choice(tag)
+            if (choice is not None):
+                tags.append(choice)
         return self._remember(f"tags:{channel_id}", tags, LIST_TIMEOUT)
 
     async def labels(self, guild_id: int) -> dict[str, str]:
@@ -171,12 +185,13 @@ class DiscordReads:
             return cached or None
         if (self.client is None):
             return None
-        guild = await self._guild(guild_id)
-        if (guild is None):
-            return None
         try:
+            guild = await self._guild(guild_id)
+            if (guild is None):
+                return None
             member = await guild.fetch_member(user_id)
-        except UNREACHABLE:
+        except Exception as error:
+            self._warn(f"member {user_id} of server {guild_id}", error)
             name = ""
         else:
             name = member_label(member)
@@ -194,7 +209,8 @@ class DiscordReads:
             if (user_id is None):
                 return mention
             name = await self.member_name(guild_id, user_id)
-        except UNREACHABLE:
+        except Exception as error:
+            self._warn(f"label for {mention} in server {guild_id}", error)
             return mention
         return f"@{name}" if (name) else mention
 
@@ -209,16 +225,19 @@ class DiscordReads:
                                     LIST_TIMEOUT)
         return cached
 
-    async def _channels(self, guild_id: int) -> list:
-        """The guild's channels, read once and kept briefly."""
+    async def _raw_channels(self, guild_id: int) -> list:
+        """The guild's raw channel payloads, read once and kept briefly."""
         cached = self._remembered(f"channels:{guild_id}")
         if (cached is not None):
             return cached
-        guild = await self._guild(guild_id)
-        if (guild is None):
+        if (self.client is None):
             return []
-        return self._remember(f"channels:{guild_id}",
-                              list(await guild.fetch_channels()), LIST_TIMEOUT)
+        payloads = await self.client.http.request(
+            Route("GET", "/guilds/{guild_id}/channels", guild_id=guild_id))
+        if (not isinstance(payloads, list)):
+            raise ValueError(
+                "Discord returned a channel list of an unexpected shape")
+        return self._remember(f"channels:{guild_id}", payloads, LIST_TIMEOUT)
 
     async def _roles(self, guild_id: int) -> list:
         """The guild's roles, read once and kept briefly."""
@@ -247,6 +266,39 @@ class DiscordReads:
         """Say why names cannot be read from Discord, and carry on."""
         print(f"Web panel: Discord cannot be read ({reason}): channels and roles "
               "will show as the mentions the configuration stores.")
+
+    def _warn(self, what: str, error: Exception) -> None:
+        """Report a failed optional read and let the caller fall back."""
+        print(f"Web panel: could not read the {what} "
+              f"({type(error).__name__}: {error})")
+
+
+def _channel_type_value(channel_type) -> int:
+    """A channel type as the integer Discord sends in channel payloads."""
+    value = getattr(channel_type, "value", channel_type)
+    return int(value)
+
+
+def _raw_channel_choice(channel: Any, wanted: set[int]) -> dict | None:
+    """A raw channel payload as a picker choice, or None for any other type."""
+    if (not isinstance(channel, dict)):
+        return None
+    try:
+        if (_channel_type_value(channel["type"]) not in wanted):
+            return None
+        return {"id": int(channel["id"]), "label": f"#{channel['name']}"}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _raw_tag_choice(tag: Any) -> dict | None:
+    """A raw forum tag payload as a picker choice, or None when malformed."""
+    if (not isinstance(tag, dict)):
+        return None
+    try:
+        return {"id": int(tag["id"]), "label": str(tag["name"])}
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def channel_mention(channel_id: int) -> str:

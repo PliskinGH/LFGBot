@@ -1,6 +1,7 @@
 """Tests for the pages that show a server's own configuration."""
 
 import discord
+import pytest
 
 from cogs.matchmaking import db_config
 from cogs.matchrolls import db_config as rolls_db_config
@@ -198,6 +199,41 @@ class TestGuildPage:
         login(client, guilds={GAMES_GUILD_ID: "Server A"})
         reads.client = api_client(api_guild(GAMES_GUILD_ID, "Server A"))
         assert "Invite the bot" not in client.get(f"/g/{GAMES_GUILD_ID}").text
+
+    async def test_an_unknown_channel_type_does_not_break_the_page(
+            self, db, client, login, reads, games_config,
+            game_parameters_config):
+        await db_config.seed_db_from_config(games_config, game_parameters_config)
+        reads.client = api_client(api_guild(
+            GAMES_GUILD_ID, "Server A",
+            channels=[ApiChannel(888, "lfg", discord.ChannelType.text),
+                      ApiChannel(1569470866314494130, "server-hub", 20)],
+            roles=[ApiRole(333, "Raid")]))
+        login(client, guilds={GAMES_GUILD_ID: "Server A"})
+        response = client.get(f"/g/{GAMES_GUILD_ID}")
+        assert response.status_code == 200
+        assert "#lfg" in response.text
+        assert "@Raid" in response.text
+
+    @pytest.mark.parametrize("error", [
+        discord.InvalidData(
+            "Unknown channel type 20 for channel ID 1569470866314494130"),
+        RuntimeError("unexpected channel payload"),
+    ])
+    async def test_a_discord_read_failure_still_renders_the_page(
+            self, db, client, login, reads, games_config,
+            game_parameters_config, error):
+        await db_config.seed_db_from_config(games_config, game_parameters_config)
+        fake = api_client(api_guild(GAMES_GUILD_ID, "Server A"))
+        fake.failures[f"channels:{GAMES_GUILD_ID}"] = error
+        reads.client = fake
+        login(client, guilds={GAMES_GUILD_ID: "Server A"})
+        response = client.get(f"/g/{GAMES_GUILD_ID}")
+        assert response.status_code == 200
+        assert "Game C" in response.text
+        # Stored mentions remain readable when Discord cannot name them.
+        assert "&lt;#888&gt;" in response.text
+        assert "&lt;@&amp;333&gt;" in response.text
 
 
 class TestDefaultPage:

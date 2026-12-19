@@ -8,7 +8,7 @@ from tortoise import timezone
 
 from db import config_log, models
 
-from .. import auth, csrf, discord_reads, overview, pages
+from .. import auth, csrf, overview, pages
 
 # The sentinel guild id the cogs keep the [DEFAULT] configuration under.
 DEFAULT_GUILD_ID = 0
@@ -35,7 +35,7 @@ async def hub(request):
         for guild in await reads.guilds():
             rows[guild["id"]] = {"id": guild["id"], "name": guild["name"],
                                  "known": True}
-    except discord_reads.UNREACHABLE:
+    except Exception:
         readable = False
         auth.flash(request, "warning", "Discord could not be reached: only "
                                        "the configured servers are listed.")

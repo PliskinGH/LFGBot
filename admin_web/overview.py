@@ -119,7 +119,8 @@ async def _labels(reads: discord_reads.DiscordReads,
     """The server's channel/role mentions mapped to names, when Discord answers."""
     try:
         return await reads.labels(guild_id)
-    except discord_reads.UNREACHABLE:
+    except Exception as error:
+        _warn(f"names of server {guild_id}", error)
         return {}
 
 
@@ -326,15 +327,17 @@ async def _choices(reads: discord_reads.DiscordReads, guild_id: int,
     Without a readable Discord every list is empty: the form then shows plain
     text inputs with the stored values, so an outage does not block editing.
     """
+    empty = {name: [] for name in ("channel", "forum", "tag")}
     if (not reads.can_read()):
-        return {name: [] for name in ("channel", "forum", "tag")}
+        return empty
     try:
         channels = [_mention(choice, discord_reads.channel_mention)
                     for choice in await reads.channels(guild_id)]
         forums = await reads.channels(guild_id, discord_reads.FORUM_CHANNEL_TYPES)
         tags = await _tag_choices(reads, forums)
-    except discord_reads.UNREACHABLE:
-        return {name: [] for name in ("channel", "forum", "tag")}
+    except Exception as error:
+        _warn(f"choices of server {guild_id}", error)
+        return empty
     return {
         "channel": _picker(channels, stored.get("channel", "")),
         "forum": _picker([_mention(choice, discord_reads.channel_mention)
@@ -349,7 +352,12 @@ async def _tag_choices(reads: discord_reads.DiscordReads, forums: list[dict],
     tags = []
     seen: set[str] = set()
     for forum in forums:
-        for tag in await reads.forum_tags(forum["id"]):
+        try:
+            forum_tags = await reads.forum_tags(forum["id"])
+        except Exception as error:
+            _warn(f"tags of forum {forum['id']}", error)
+            continue
+        for tag in forum_tags:
             # The cog matches the stored value against the forum's tag names,
             # so the name is what a picker picks.
             if (tag["label"] in seen):
@@ -365,9 +373,16 @@ async def _role_choices(reads: discord_reads.DiscordReads,
     """The guild's roles as picker choices (Discord caps how many one has)."""
     try:
         roles = await reads.roles(guild_id)
-    except discord_reads.UNREACHABLE:
+    except Exception as error:
+        _warn(f"roles of server {guild_id}", error)
         return []
     return [_mention(choice, discord_reads.role_mention) for choice in roles]
+
+
+def _warn(what: str, error: Exception) -> None:
+    """Report a failed optional Discord read and let the page fall back."""
+    print(f"Web panel: could not read the {what} "
+          f"({type(error).__name__}: {error})")
 
 
 def _mention(choice: dict, as_mention) -> dict:

@@ -594,14 +594,25 @@ class ApiTag:
 
 
 class ApiChannel:
-    """A channel of a given type, as the REST client reads one."""
+    """A channel of a given type, as the REST API returns one."""
 
-    def __init__(self, id: int, name: str, type: discord.ChannelType,
+    def __init__(self, id: int, name: str,
+                 type: discord.ChannelType | int,
                  tags: list | None = None):
         self.id = id
         self.name = name
         self.type = type
         self.available_tags = tags or []
+
+    def payload(self) -> dict:
+        """The raw channel JSON the panel's REST reads receive."""
+        return {
+            "id": str(self.id),
+            "name": self.name,
+            "type": int(getattr(self.type, "value", self.type)),
+            "available_tags": [{"id": str(tag.id), "name": tag.name}
+                               for tag in self.available_tags],
+        }
 
 
 class ApiRole:
@@ -645,11 +656,14 @@ class ApiGuild:
         self.roles = roles or []
         self.members = {member.id: member for member in members or []}
         self.member_fetches = 0
+        self.roles_failure: Exception | None = None
 
     async def fetch_channels(self) -> list:
         return list(self.channels)
 
     async def fetch_roles(self) -> list:
+        if (self.roles_failure is not None):
+            raise self.roles_failure
         return list(self.roles)
 
     async def fetch_member(self, member_id: int) -> ApiMember:
@@ -668,14 +682,27 @@ class ApiGuild:
 
 
 class ApiHttp:
-    """The one HTTP route the reads call directly, over a stand-in client."""
+    """The raw REST routes the reads call directly, over a stand-in client."""
 
     def __init__(self, client: "ApiClient"):
         self.client = client
         self.paths: list[str] = []
 
-    async def request(self, route, **kwargs) -> list[dict]:
+    async def request(self, route, **kwargs):
         self.paths.append(route.path)
+        if (route.path == "/guilds/{guild_id}/members/search"):
+            self.client.raise_failure(f"members:{route.guild_id}")
+            return await self._member_search(route, kwargs)
+        if (route.path == "/guilds/{guild_id}/channels"):
+            self.client.raise_failure(f"channels:{route.guild_id}")
+            guild = self.client.guild_by_id(route.guild_id)
+            return [channel.payload() for channel in guild.channels]
+        if (route.path == "/channels/{channel_id}"):
+            self.client.raise_failure(f"channel:{route.channel_id}")
+            return self.client.known_channels[route.channel_id].payload()
+        raise AssertionError(f"unexpected route {route.path}")
+
+    async def _member_search(self, route, kwargs) -> list[dict]:
         params = kwargs.get("params") or {}
         members = await self.client.guild_by_id(route.guild_id).query_members(
             query=params.get("query"), limit=params.get("limit", 5))
@@ -693,7 +720,15 @@ class ApiClient:
         self.guilds = list(guilds or [])
         self.known_channels = {channel.id: channel for channel in channels or []}
         self.guild_fetches = 0
+        # Injected route failures, keyed like ``channels:7`` or ``channel:12``.
+        self.failures: dict[str, Exception] = {}
         self.http = ApiHttp(self)
+
+    def raise_failure(self, key: str) -> None:
+        """Raise the failure a test injected for one route, if any."""
+        error = self.failures.get(key)
+        if (error is not None):
+            raise error
 
     def guild_by_id(self, guild_id: int) -> ApiGuild:
         """The guild the reads are about."""
@@ -703,14 +738,17 @@ class ApiClient:
         raise AssertionError(f"no guild {guild_id} was set up")
 
     async def fetch_guilds(self, *, limit=None):
+        self.raise_failure("guilds")
         for guild in self.guilds:
             yield guild
 
     async def fetch_guild(self, guild_id: int) -> ApiGuild:
+        self.raise_failure(f"guild:{guild_id}")
         self.guild_fetches += 1
         return self.guild_by_id(guild_id)
 
     async def fetch_channel(self, channel_id: int) -> ApiChannel:
+        self.raise_failure(f"channel:{channel_id}")
         return self.known_channels[channel_id]
 
 

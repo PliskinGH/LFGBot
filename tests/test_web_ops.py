@@ -97,6 +97,17 @@ class TestHub:
         assert "<td>90401</td>" not in response.text
         assert response.text.count("<code>90401</code>") == 1
 
+    async def test_a_non_http_read_failure_still_lists_the_hub(
+            self, db, client, login, monkeypatch, reads):
+        be_operator(monkeypatch)
+        fake = api_client(api_guild(7, "Bot Server"))
+        fake.failures["guilds"] = RuntimeError("unexpected guild payload")
+        reads.client = fake
+        login(client)
+        response = client.get("/ops")
+        assert response.status_code == 200
+        assert "Discord could not be reached" in response.text
+
 
 class TestWaitingAge:
     """How long the bot has owed a change, once it is worth saying."""

@@ -3,10 +3,20 @@
 import discord
 import pytest
 
-from admin_web import discord_reads
+from admin_web import discord_reads, overview
 
 from tests.conftest import (ApiChannel, ApiGuild, ApiMember, ApiRole, ApiTag,
                             api_client, api_guild)
+
+
+class _RawChannel:
+    """A channel payload returned by the fake REST routes, verbatim."""
+
+    def __init__(self, payload):
+        self._payload = payload
+
+    def payload(self):
+        return self._payload
 
 
 def _reading_guild() -> ApiGuild:
@@ -72,6 +82,22 @@ class TestChoices:
         assert labels["<#10>"] == "#general"
         assert labels["<@&20>"] == "@Raid"
 
+    async def test_a_channel_of_an_unknown_type_is_left_out(self):
+        reads = _reads(api_client(api_guild(
+            7, "Server Seven",
+            channels=[ApiChannel(10, "general", discord.ChannelType.text),
+                      ApiChannel(1569470866314494130, "server-hub", 20)])))
+        assert await reads.channels(7) == [{"id": 10, "label": "#general"}]
+        assert await reads.labels(7) == {"<#10>": "#general"}
+
+    async def test_malformed_channel_payloads_are_skipped(self):
+        reads = _reads(api_client(api_guild(
+            7, "Server Seven",
+            channels=[ApiChannel(10, "general", discord.ChannelType.text),
+                      _RawChannel({"id": "30", "name": "no-type"}),
+                      _RawChannel("not a channel")])))
+        assert await reads.channels(7) == [{"id": 10, "label": "#general"}]
+
 
 class TestCache:
     """A page render must not ask Discord the same thing twice."""
@@ -91,7 +117,8 @@ class TestCache:
         await rest_reads.channels(7)
         other = _reads(api_client(_reading_guild()))
         await other.channels(7)
-        assert other.client.guild_fetches == 1
+        channels_route = "/guilds/{guild_id}/channels"
+        assert other.client.http.paths.count(channels_route) == 1
 
 
 class TestWithoutAClient:
@@ -225,3 +252,40 @@ class TestMemberReads:
         assert await reads.member_search(7, "hosty") == []
         assert await reads.member_name(7, 42) is None
         assert await reads.mention_label(7, "<@42>") == "<@42>"
+
+
+class TestFailures:
+    """Discord read failures degrade to the documented page fallbacks."""
+
+    async def test_a_failed_channel_read_leaves_labels_empty(self):
+        reads = _reads(api_client(_reading_guild()))
+        reads.client.failures["channels:7"] = discord.InvalidData(
+            "Unknown channel type 20 for channel ID 1569470866314494130")
+        assert await overview._labels(reads, 7) == {}
+
+    async def test_a_failed_channel_read_leaves_game_choices_empty(self):
+        reads = _reads(api_client(_reading_guild()))
+        reads.client.failures["channels:7"] = RuntimeError("unexpected payload")
+        assert await overview._choices(reads, 7, {}) == {
+            "channel": [], "forum": [], "tag": []}
+
+    async def test_a_failed_role_read_leaves_role_choices_empty(self):
+        guild = _reading_guild()
+        guild.roles_failure = RuntimeError("unexpected roles")
+        reads = _reads(api_client(guild))
+        assert await overview._role_choices(reads, 7) == []
+
+    async def test_a_failed_forum_tag_read_skips_only_that_forum(self):
+        good = ApiChannel(12, "announce-forum", discord.ChannelType.forum,
+                          [ApiTag(30, "Game")])
+        bad = ApiChannel(14, "other-forum", discord.ChannelType.forum,
+                         [ApiTag(31, "LFG")])
+        fake = api_client(api_guild(
+            7, "Server Seven",
+            channels=[ApiChannel(10, "general", discord.ChannelType.text),
+                      good, bad]), forums=[good, bad])
+        fake.failures["channel:14"] = discord.InvalidData("unknown type")
+        choices = await overview._choices(_reads(fake), 7, {})
+        assert [c["value"] for c in choices["channel"]] == ["<#10>"]
+        assert [c["value"] for c in choices["forum"]] == ["<#12>", "<#14>"]
+        assert [c["value"] for c in choices["tag"]] == ["Game"]

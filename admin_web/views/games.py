@@ -15,7 +15,7 @@ from cogs.matchmaking import constants as mm_constants
 from cogs.matchmaking import db_config as games_db_config
 from cogs.matchmaking import validation
 
-from .. import auth, discord_reads, forms, overview, pages
+from .. import auth, forms, overview, pages
 from . import sections
 
 DEFAULT_GUILD_ID = mm_constants.DEFAULT_GUILD_ID
@@ -328,7 +328,7 @@ async def _named_member(request, guild_id: int,
     """
     try:
         members = await request.app.state.discord.member_search(guild_id, name)
-    except discord_reads.UNREACHABLE:
+    except Exception:
         return {}, ["Discord could not be reached: try again."]
     if (not members):
         return {}, [f"No member of this server matches `{name}`."]
